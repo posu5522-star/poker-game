@@ -469,7 +469,7 @@ function nextLevel(){
 function startHand(){
   S.seats=S.seats.filter(s=>!s.leaving&&!s.out);
   const elig=S.seats.filter(s=>s.chips>0);
-  S.board=[]; S.result=null; S.nextAt=0; S.toAct=''; S.deadline=0; S.currentBet=0;
+  S.board=[]; S.result=null; S.nextAt=0; S.toAct=''; S.deadline=0; S.currentBet=0; S.pfr='';
   S.sb=T.sb; S.bb=T.bb; S.ante=T.ante||0; S.minRaise=S.bb;
   S.seats.forEach(s=>{ s.bet=0; s.total=0; s.folded=false; s.allIn=false; s.acted=false; s.shown=null; s.last=s.away?'離席中':''; s.inHand=false; });
   if(elig.length<2){ S.phase='lobby'; S.pot=0; return false; }
@@ -565,7 +565,7 @@ function applyAction(id,a){
     const inc=to-S.currentBet, before=S.currentBet;
     pay(s,to-s.bet);
     if(inc>=S.minRaise) S.minRaise=inc;
-    S.currentBet=to;
+    S.currentBet=to; if(S.phase==='preflop') S.pfr=s.id;
     S.seats.forEach(o=>{ if(o!==s) o.acted=false; });
     s.acted=true;
     const verb=before===0?'ベット':'レイズ';
@@ -776,53 +776,136 @@ function postStrength(c,board){
   if(e.cat<4&&board.length<5){ for(let s=0;s<4;s++){ const all=[...c,...board]; if(all.filter(x=>Math.floor(x/13)===s).length===4&&c.some(x=>Math.floor(x/13)===s)) v+=0.12; } }
   return Math.min(1,v);
 }
+/* --- CPU v2: 勝率シミュレーション＋序盤/終盤の切り替え --- */
+function strHi(has){ for(let h=14;h>=5;h--){ let ok=true; for(let k=0;k<5;k++){ const r=h-k; if(!has[r===1?14:r]){ ok=false; break; } } if(ok) return h; } return 0; }
+function fast7(cs){
+  const cnt=new Array(15).fill(0), su=[[],[],[],[]];
+  for(let i=0;i<cs.length;i++){ const c=cs[i], r=c%13+2; cnt[r]++; su[(c/13)|0].push(r); }
+  const pack=a=>a.reduce((x,y)=>x*15+y,0);
+  const topK=(ex,n)=>{ const o=[]; for(let r=14;r>=2&&o.length<n;r--) if(cnt[r]>0&&ex.indexOf(r)<0) o.push(r); return o; };
+  for(let s=0;s<4;s++) if(su[s].length>=5){
+    const has=new Array(15).fill(0); su[s].forEach(r=>{ has[r]=1; }); const sh=strHi(has); if(sh) return 8e6+sh;
+    const fl=su[s].slice().sort((a,b)=>b-a).slice(0,5); const f=5e6+pack(fl);
+    return f;
+  }
+  let quad=0; const tr=[], pr=[];
+  for(let r=14;r>=2;r--){ if(cnt[r]===4) quad=r; else if(cnt[r]===3) tr.push(r); else if(cnt[r]===2) pr.push(r); }
+  if(quad) return 7e6+pack([quad].concat(topK([quad],1)));
+  if(tr.length&&(tr.length>1||pr.length)){ const p=tr.length>1?Math.max(tr[1],pr[0]||0):pr[0]; return 6e6+tr[0]*15+p; }
+  const sh=strHi(cnt); if(sh) return 4e6+sh;
+  if(tr.length) return 3e6+pack([tr[0]].concat(topK([tr[0]],2)));
+  if(pr.length>=2) return 2e6+pack([pr[0],pr[1]].concat(topK([pr[0],pr[1]],1)));
+  if(pr.length) return 1e6+pack([pr[0]].concat(topK([pr[0]],3)));
+  return pack(topK([],5));
+}
+const PSR=(()=>{ const a=[]; for(let i=0;i<52;i++) for(let j=i+1;j<52;j++) a.push(preflopStrength([i,j])); return a.sort((x,y)=>y-x); })();
+const psThr=frac=>PSR[Math.max(0,Math.min(PSR.length-1,Math.floor(PSR.length*frac)))];
+function mcEq(hole,board,nOpp,top,N){
+  const used={}; hole.concat(board).forEach(c=>{ used[c]=1; });
+  const deck=[]; for(let c=0;c<52;c++) if(!used[c]) deck.push(c);
+  const m=deck.length, need=5-board.length, thr=top>=1?-1:psThr(top); let sum=0;
+  for(let it=0;it<N;it++){
+    let p=0; const pick=()=>{ const j=p+Math.floor(Math.random()*(m-p)); const t=deck[p]; deck[p]=deck[j]; deck[j]=t; return deck[p++]; };
+    const bd=board.slice(); for(let k=0;k<need;k++) bd.push(pick());
+    const hs=fast7(hole.concat(bd)); let share=1;
+    for(let o=0;o<nOpp;o++){
+      let a,b,tries=0;
+      do{ a=pick(); b=pick(); if(thr<0||preflopStrength([a,b])>=thr||++tries>=6) break; p-=2; }while(true);
+      const os=fast7([a,b].concat(bd));
+      if(os>hs){ share=0; break; } else if(os===hs) share/=2;
+    }
+    sum+=share;
+  }
+  return sum/N;
+}
+function hasDraw(hole,board){
+  const all=hole.concat(board);
+  for(let s=0;s<4;s++){ const n=all.filter(x=>Math.floor(x/13)===s).length; if(n===4&&hole.some(x=>Math.floor(x/13)===s)) return true; }
+  const hr={}, ar={}; hole.forEach(x=>{ const r=x%13+2; hr[r]=1; if(r===14) hr[1]=1; }); all.forEach(x=>{ const r=x%13+2; ar[r]=1; if(r===14) ar[1]=1; });
+  for(let lo=1;lo<=10;lo++){ let n=0,mine=false; for(let r=lo;r<lo+5;r++){ if(ar[r]){ n++; if(hr[r]) mine=true; } } if(n===4&&mine) return true; }
+  return false;
+}
+function stageInfo(){
+  let alive=0; Object.keys(T.players).forEach(k=>{ if(!T.players[k].out) alive++; });
+  alive=Math.max(2,alive); const avgBB=(T.total*T.start)/alive/Math.max(1,S.bb);
+  return {avgBB,deep:avgBB>=40,short:avgBB<=22,tiny:avgBB<=14,final:!!T.final};
+}
 function botDecide(s){
   const agg=s.agg||1, cur=S.currentBet, need=cur-s.bet, maxTo=s.bet+s.chips, minTo=Math.min(maxTo,cur+S.minRaise);
-  const hole=hands[s.id];
-  let st=S.board.length?postStrength(hole,S.board):preflopStrength(hole);
-  st+=(rand(100)/100-0.5)*0.12;
-  const pot=sumTotals(), canRaise=maxTo>cur&&need<s.chips, r=rand(100)/100;
-  const odds=need/(pot+need);
-  const eff=(s.chips+s.bet)/S.bb;
-  if(eff<=12){
-    const thr=0.62-(12-eff)*0.035-(agg-1)*0.1;
-    if(st>=thr) return maxTo>cur?{type:'raise',to:maxTo}:{type:'call'};
-    if(need<=0) return {type:'check'};
-    return st>=odds+0.05?{type:'call'}:{type:'fold'};
-  }
+  const hole=hands[s.id], board=S.board;
+  const pot=sumTotals(), canRaise=maxTo>cur&&need<s.chips, r=rand(100)/100, r2=rand(100)/100;
+  const odds=need>0?need/(pot+need):0, eff=(s.chips+s.bet)/S.bb;
+  const G=stageInfo(), pushEff=G.short?15:12;
+  const oppN=Math.max(1,S.seats.filter(o=>o.id!==s.id&&o.inHand&&!o.folded).length);
+  const pm=posMap(S), pn=pm[s.id]||'MP', ip=pn==='BTN'||pn==='CO'||oppN===1;
   const sizeTo=f=>Math.max(minTo,Math.min(maxTo,Math.floor((cur+Math.max(S.minRaise,(pot+need)*f))/100)*100));
-  if(S.board.length===0){
-    const loose=agg-1, pm=posMap(S), pn=pm[s.id]||'MP', bb=S.bb, rr=cur/bb;
+  /* ---------- プリフロップ ---------- */
+  if(board.length===0){
+    const st=preflopStrength(hole)+(rand(100)/100-0.5)*0.1;
+    if(eff<=pushEff){
+      if(need>0&&cur>S.bb*2.5){
+        const eq=mcEq(hole,[],oppN,cur>=S.bb*6?0.28:0.45,140);
+        return eq>=odds+0.05-(G.tiny?0.04:0)?(maxTo>cur&&need<s.chips&&eq>=0.58?{type:'raise',to:maxTo}:{type:'call'}):{type:'fold'};
+      }
+      const thr=0.62-(pushEff-eff)*0.035-(agg-1)*0.1-(G.tiny?0.04:0)-((pn==='BTN'||pn==='SB')?0.04:0);
+      if(st>=thr) return maxTo>cur?{type:'raise',to:maxTo}:{type:'call'};
+      if(need<=0) return {type:'check'};
+      return st>=odds+0.05?{type:'call'}:{type:'fold'};
+    }
+    const loose=agg-1, bb=S.bb, rr=cur/bb;
     const PB={UTG:-0.04,MP:-0.02,HJ:0,CO:0.04,BTN:0.08,SB:-0.02,BB:0.0};
-    const pb=PB[pn]||0, base=PRE_THR-loose*0.12-pb;
+    const pb=PB[pn]||0;
+    const base=PRE_THR-loose*0.12-pb+(G.deep?0.025:0)-(G.short?0.05:0)-(G.tiny?0.02:0);
     const late=pn==='CO'||pn==='BTN'||pn==='SB'||pn==='BB';
     const clampTo=x=>Math.max(minTo,Math.min(maxTo,Math.floor(x/100)*100));
+    const folded2me=sumTotals()<=S.bb*1.5+S.ante*S.seats.length+S.bb;
     if(rr<=1.01){
       if(need<=0){ return (st>=base+0.12&&canRaise&&r<0.6)?{type:'raise',to:clampTo(bb*(2.5+rand(8)/10))}:{type:'check'}; }
-      if(st>=base) return (canRaise&&r<0.88)?{type:'raise',to:clampTo(bb*(2.2+rand(9)/10))}:{type:'call'};
+      const steal=(G.short&&folded2me&&(pn==='CO'||pn==='BTN'||pn==='SB')&&st>=base-0.07&&r<0.7);
+      if(st>=base||steal) return (canRaise&&r<0.88)?{type:'raise',to:clampTo(bb*(2.2+rand(9)/10))}:{type:'call'};
       if(pn==='SB'&&st>=base-0.05&&r<0.5) return {type:'call'};
       return {type:'fold'};
     }
     if(rr<=5){
-      const value3=st>=0.74-loose*0.05, light3=st>=0.42&&st<0.62&&late&&r<0.14*agg;
+      const value3=st>=0.74-loose*0.05, light3=st>=0.42&&st<0.62&&late&&r<0.14*agg*(G.deep?0.5:G.short?1.6:1);
       if(canRaise&&((value3&&r<0.85)||light3)) return {type:'raise',to:clampTo(cur*((pn==='BTN'||pn==='CO')?3:3.5))};
-      const need3=base+0.09-((pn==='BB'&&need<=3*bb)?0.05:0);
+      const need3=base+0.09-((pn==='BB'&&need<=3*bb)?0.05:0)-(G.short?0.03:0);
       return (st>=need3||r<0.015)?{type:'call'}:{type:'fold'};
     }
     if(rr<=14){
       if(canRaise&&st>=0.86&&r<0.8) return {type:'raise',to:clampTo(cur*2.3)};
-      return st>=0.76?{type:'call'}:{type:'fold'};
+      return st>=(G.short?0.7:0.76)?{type:'call'}:{type:'fold'};
     }
     if(st>=0.88) return maxTo>cur?{type:'raise',to:maxTo}:{type:'call'};
-    return {type:'fold'};
+    const eq=mcEq(hole,[],oppN,0.12,120);
+    return eq>=odds+0.06?{type:'call'}:{type:'fold'};
   }
+  /* ---------- フロップ以降：勝率シミュレーション ---------- */
+  const N=oppN<=2?110:80, last=board.length===5;
+  const draw=!last&&hasDraw(hole,board), pfr=S.pfr===s.id;
   if(need<=0){
-    if(canRaise&&((st>0.62&&r<0.65*agg)||(st>0.4&&r<0.18*agg)||r<0.05*agg)) return {type:'raise',to:sizeTo(st>0.8?0.9:0.55)};
-    return {type:'check'};
+    const eqB=mcEq(hole,board,oppN,0.5,N);
+    if(eff<=pushEff){ return (canRaise&&eqB>=0.6)?{type:'raise',to:maxTo}:{type:'check'}; }
+    const vthr=oppN===1?0.62:oppN===2?0.55:0.5;
+    let pBet=0,size=0.5;
+    if(eqB>=vthr){ pBet=ip?0.82:0.7; size=eqB>0.85?0.8:(eqB>0.72?0.66:0.5); if(eqB>0.9&&board.length===3&&G.deep&&oppN===1&&r2<0.25) pBet=0; }
+    else if(pfr&&board.length===3&&oppN<=2){ pBet=G.short?0.62:(G.deep?0.42:0.52); size=0.4; }
+    else if(draw&&oppN<=2){ pBet=(G.short?0.5:0.35)*agg; size=0.55; }
+    else if(last&&oppN===1&&eqB<0.2){ pBet=0.1*agg*(G.short?1.5:1); size=0.6; }
+    return (canRaise&&r<pBet)?{type:'raise',to:sizeTo(size)}:{type:'check'};
   }
-  if(st>0.78&&canRaise&&r<0.55*agg) return {type:'raise',to:sizeTo(st>0.9?1:0.7)};
-  if(st>=odds*0.9+0.12-(agg-1)*0.1||r<0.06) return {type:'call'};
-  return {type:'fold'};
+  const f=need/Math.max(1,pot-need);
+  const eq=mcEq(hole,board,oppN,Math.max(0.3,Math.min(0.8,0.8-f*0.5)),N);
+  if(eff<=pushEff){
+    if(canRaise&&eq>=0.7&&r<0.8) return {type:'raise',to:maxTo};
+    return eq>=odds+0.04?{type:'call'}:{type:'fold'};
+  }
+  let req=odds+0.04+(last?0.02:-0.03);
+  if(need>=s.chips*0.5) req=Math.max(req,G.deep?0.62:0.55);
+  if(need>=s.chips) req=odds+0.02;
+  if(canRaise&&need<s.chips*0.3&&eq>=0.8&&r<0.55*agg) return {type:'raise',to:sizeTo(0.75)};
+  if(canRaise&&need<s.chips*0.3&&draw&&oppN===1&&r<0.1*agg*(G.short?1.6:1)) return {type:'raise',to:sizeTo(0.7)};
+  return (eq>=req||r<0.02)?{type:'call'}:{type:'fold'};
 }
 const PRE_THR=0.48;
 const humansAt=q=>q.seats.some(x=>!x.bot&&!x.out&&!x.leaving);
@@ -1040,6 +1123,7 @@ function recompute(){
   const sid=state?state.id:null;
   if(sid!==lastSid){ if(lastSid!==null) suppressUntil=Date.now()+800; lastSid=sid; }
   if(pending&&state&&state.v!==pendingV){ pending=false; clearTimeout(pendingT); }
+  chipWatch();
 }
 async function init(){
   try{ if(window.__REMOTE__){ $('foot').textContent='手札はあなたの端末にだけ配られます。'; } }catch(e){}
@@ -1120,6 +1204,33 @@ function chime(force){
   [[880,0],[1318.5,0.14]].forEach(n=>{ const o=c.createOscillator(),g=c.createGain(); o.type='sine'; o.frequency.value=n[0];
     g.gain.setValueAtTime(0.0001,t0+n[1]); g.gain.exponentialRampToValueAtTime(0.35,t0+n[1]+0.02); g.gain.exponentialRampToValueAtTime(0.0001,t0+n[1]+0.4);
     o.connect(g); g.connect(c.destination); o.start(t0+n[1]); o.stop(t0+n[1]+0.45); });
+}
+/* chip sound for bets/raises: a short stack of clicks made from filtered noise */
+function chipSound(big){
+  if(!soundOn) return;
+  const c=audioCtx(); if(!c||c.state!=='running') return;
+  const t0=c.currentTime, n=big?9:5;
+  for(let i=0;i<n;i++){
+    const t=t0+i*(0.045+Math.random()*0.03)+(i>2?0.02:0), len=Math.floor(c.sampleRate*0.04);
+    const buf=c.createBuffer(1,len,c.sampleRate), d=buf.getChannelData(0);
+    for(let k=0;k<len;k++) d[k]=(Math.random()*2-1)*Math.pow(1-k/len,3);
+    const src=c.createBufferSource(); src.buffer=buf;
+    const f=c.createBiquadFilter(); f.type='bandpass'; f.frequency.value=2600+Math.random()*2400; f.Q.value=3.5;
+    const g=c.createGain(); g.gain.value=0.55+Math.random()*0.3;
+    src.connect(f); f.connect(g); g.connect(c.destination); src.start(t);
+    const o=c.createOscillator(), og=c.createGain(); o.type='triangle'; o.frequency.value=1500+Math.random()*900;
+    og.gain.setValueAtTime(0.0001,t); og.gain.exponentialRampToValueAtTime(0.12,t+0.003); og.gain.exponentialRampToValueAtTime(0.0001,t+0.05);
+    o.connect(og); og.connect(c.destination); o.start(t); o.stop(t+0.06);
+  }
+}
+let chipKey='',chipBet=0;
+function chipWatch(){
+  try{
+    if(!state||state.closed) return;
+    const k=state.id+':'+state.handNo+':'+state.phase;
+    if(k===chipKey&&state.currentBet>chipBet&&Date.now()>suppressUntil) chipSound(state.currentBet>=state.bb*12);
+    chipKey=k; chipBet=state.currentBet||0;
+  }catch(e){}
 }
 function toggleSound(){ soundOn=!soundOn; try{ localStorage.setItem('pk_sound',soundOn?'1':'0'); }catch(e){} if(soundOn) chime(true); render(); }
 /* deal-in animation: each card gets a start time the first time it is drawn, so re-renders continue it instead of restarting */
@@ -1485,7 +1596,7 @@ if(window.__POKER_TEST__) window.__POKER_TEST__({
   get T(){return T;}, set T(v){T=v;}, get TB(){return TB;}, get S(){return S;},
   newTourney,core_startTournament,core_action,core_nextHand,core_timeout,core_botAct,nextLevel,activeCount,openCtxs,use,unuse,
   setPlayersMap:v=>{playersMap=v;}, setLoaded:v=>{playersLoaded=v;}, bestOf,evalFive,handName,blindsAt,levelLenMs,
-  setT:v=>{T=v;}
+  setT:v=>{T=v;}, setBot:f=>{botDecide=f;}, get botDecide(){return botDecide;}, mcEq,fast7,psThr,preflopStrength,hasDraw
 });
 try{ window.__HOSTCMD={hostStart,hostSettings,hostPause,hostLevelUp,hostReset,hostSetBots,hostSetPw,hostClearBots,hostAddBots}; }catch(e){}
 if(window.__REMOTE__&&window.__REMOTE__.admin){
