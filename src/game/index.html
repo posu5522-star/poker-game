@@ -1251,8 +1251,8 @@ function renderRoster(){
   const np0=ids.length+bots.length;
   if(!ids.length&&!bots.length) box.append(h('div',{class:'hint',text:'まだ誰も登録していません'}));
   else box.append(h('div',{class:'roster'},ids.map(i=>h('span',{class:i===me.id?'me':'',text:playersMap[i].name})),bots.length?h('span',{class:'cpu',text:'CPU × '+bots.length+'人'}):null));
-  if(np0>=2){ const e=estMinutes(np0,tdoc.start,tdoc.levelMin); const opts=[2,3,4].map(L=>({L,e:estMinutes(np0,tdoc.start,L)}));
-    box.append(h('div',{class:'hint est'},h('div',{},'終了予想',...opts.map(o=>h('span',{class:'eo'+(o.L===tdoc.levelMin?' cur':''),text:o.L+'分→'+o.e.tot+'分'}))),
+  { const nEst=np0>=2?np0:36; const e=estMinutes(nEst,tdoc.start,tdoc.levelMin); const opts=[2,3,4].map(L=>({L,e:estMinutes(nEst,tdoc.start,L)}));
+    box.append(h('div',{class:'hint est'},h('div',{},'終了予想'+(np0<2?'（36人の場合）':''),...opts.map(o=>h('span',{class:'eo'+(o.L===tdoc.levelMin?' cur':''),text:o.L+'分→'+o.e.tot+'分'}))),
       h('div',{},h('span',{class:'blink',text:(e.fin?'ファイナル約'+e.fin+'分・':'')+'終了 '+clockStr(Date.now()+e.tot*60000)+' 頃'})))); }
 }
 function renderJoin(){
