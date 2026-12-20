@@ -722,7 +722,7 @@ function core_startTournament(list){
   T.phase='running'; T.total=n; T.initTables=k; T.startedAt=now; T.levelIdx=0;
   const b=blindsAt(0); T.sb=b[0]; T.bb=b[1]; T.ante=anteFor(0,T.bb,T.anteMode); T.levelEndsAt=now+levelLenMs();
   arr.forEach(c=>{ c.S.sb=T.sb; c.S.bb=T.bb; c.S.minRaise=T.bb; });
-  L.forEach((p,j)=>{ const c=arr[j%k]; const sd=newSeat(p.id,p.name,T.start); if(p.bot){ sd.bot=true; sd.agg=p.agg||1; } c.S.seats.push(sd); T.players[p.id]={name:p.name,out:false,place:0,t:c.id,bot:!!p.bot}; });
+  L.forEach((p,j)=>{ const c=arr[j%k]; const sd=newSeat(p.id,p.name,T.start); if(p.bot){ sd.bot=true; sd.agg=p.agg||1; sd.pi=p.pi||0; } c.S.seats.push(sd); T.players[p.id]={name:p.name,out:false,place:0,t:c.id,bot:!!p.bot}; });
   tlog('大会開始：'+n+'人・'+k+'テーブル');
   arr.forEach(c=>{ use(c); startHand(); unuse(); c.dirty=true; });
 }
@@ -748,6 +748,27 @@ function core_timeout(c){
 
 /* --- CPU players --- */
 const BOT_NAMES=['タロウ','ハナ','ケン','ミキ','ソウ','ユイ','リク','アオイ','ダイ','サクラ','レン','ナナ','ショウ','ヒナ','カイ','ユウ','マオ','トモ','リョウ','アカリ','シン','ミオ','ハル','コウ','ノア','アキ','タク','メイ','ジュン','ルカ','ヒロ','エマ','ガク','ココ','ツバサ','リン'];
+/* CPUの性格（15種類）：作成時にランダムで割り振る */
+const PBASE={agg:1,tight:0,bluff:1,cs:0,cb:1,val:1,trap:0,b3:1,push:0,steal:0,mood:0};
+const PERS=[
+ {n:'バランス型'},
+ {n:'ガチガチ',tight:0.06,bluff:0.4,cs:-0.02,agg:0.9},
+ {n:'ルースアグレッシブ',tight:-0.07,bluff:1.6,agg:1.3,b3:1.4},
+ {n:'コールステーション',tight:-0.05,cs:0.08,bluff:0.3,agg:0.7,val:0.8},
+ {n:'マニアック',tight:-0.1,bluff:2.2,agg:1.6,cs:0.02,b3:1.8},
+ {n:'ロック',tight:0.09,bluff:0.2,cs:-0.03,agg:0.85,val:1.1},
+ {n:'ブラフ好き',tight:-0.02,bluff:2.0,agg:1.2},
+ {n:'スロープレイ型',trap:0.5,val:0.9,agg:0.9},
+ {n:'スティール屋',tight:-0.03,steal:0.05,bluff:1.3,agg:1.15},
+ {n:'ビビり',tight:0.03,cs:-0.06,bluff:0.5,agg:0.7},
+ {n:'3ベッター',tight:-0.02,b3:2.4,agg:1.2},
+ {n:'継続ベット屋',cb:1.5,bluff:1.2,agg:1.1},
+ {n:'ショート得意',push:0.07,agg:1.1,tight:0.01},
+ {n:'慎重派',tight:0.02,cs:-0.03,val:1.1,bluff:0.7},
+ {n:'ムラっけ',mood:0.16,bluff:1.3,agg:1.1}
+].map(o=>Object.assign({},PBASE,o));
+function pickPers(used){ const cnt=PERS.map(()=>0); used.forEach(i=>{ if(cnt[i]!==undefined) cnt[i]++; }); const mn=Math.min(...cnt); const c=[]; cnt.forEach((v,i)=>{ if(v===mn) c.push(i); }); return c[rand(c.length)]; }
+function mkBot(k){ const pi=pickPers(T.bots.map(b=>b.pi)); return {id:'cpu_'+(k+1),name:'CPU '+BOT_NAMES[k%BOT_NAMES.length],pi,agg:PERS[pi].agg}; }
 function posMap(q){
   const n=q.seats.length, di=Math.max(0,q.seats.findIndex(x=>x.id===q.dealerId)), order=[];
   for(let k=0;k<n;k++){ const sd=q.seats[(di+k)%n]; if(sd.inHand) order.push(sd.id); }
@@ -832,6 +853,7 @@ function stageInfo(){
 }
 function botDecide(s){
   const agg=s.agg||1, cur=S.currentBet, need=cur-s.bet, maxTo=s.bet+s.chips, minTo=Math.min(maxTo,cur+S.minRaise);
+  const P=PERS[s.pi||0]||PERS[0], mood=P.mood?(Math.random()-0.5)*P.mood:0;
   const hole=hands[s.id], board=S.board;
   const pot=sumTotals(), canRaise=maxTo>cur&&need<s.chips, r=rand(100)/100, r2=rand(100)/100;
   const odds=need>0?need/(pot+need):0, eff=(s.chips+s.bet)/S.bb;
@@ -847,7 +869,7 @@ function botDecide(s){
         const eq=mcEq(hole,[],oppN,cur>=S.bb*6?0.28:0.45,140);
         return eq>=odds+0.05-(G.tiny?0.04:0)?(maxTo>cur&&need<s.chips&&eq>=0.58?{type:'raise',to:maxTo}:{type:'call'}):{type:'fold'};
       }
-      const thr=0.62-(pushEff-eff)*0.035-(agg-1)*0.1-(G.tiny?0.04:0)-((pn==='BTN'||pn==='SB')?0.04:0);
+      const thr=0.62-(pushEff-eff)*0.035-(agg-1)*0.1-P.push+mood*0.5-(G.tiny?0.04:0)-((pn==='BTN'||pn==='SB')?0.04:0);
       if(st>=thr) return maxTo>cur?{type:'raise',to:maxTo}:{type:'call'};
       if(need<=0) return {type:'check'};
       return st>=odds+0.05?{type:'call'}:{type:'fold'};
@@ -855,19 +877,19 @@ function botDecide(s){
     const loose=agg-1, bb=S.bb, rr=cur/bb;
     const PB={UTG:-0.04,MP:-0.02,HJ:0,CO:0.04,BTN:0.08,SB:-0.02,BB:0.0};
     const pb=PB[pn]||0;
-    const base=PRE_THR-loose*0.12-pb+(G.deep?0.025:0)-(G.short?0.05:0)-(G.tiny?0.02:0);
+    const base=PRE_THR-loose*0.12-pb+P.tight+mood+(G.deep?0.025:0)-(G.short?0.05:0)-(G.tiny?0.02:0);
     const late=pn==='CO'||pn==='BTN'||pn==='SB'||pn==='BB';
     const clampTo=x=>Math.max(minTo,Math.min(maxTo,Math.floor(x/100)*100));
     const folded2me=sumTotals()<=S.bb*1.5+S.ante*S.seats.length+S.bb;
     if(rr<=1.01){
       if(need<=0){ return (st>=base+0.12&&canRaise&&r<0.6)?{type:'raise',to:clampTo(bb*(2.5+rand(8)/10))}:{type:'check'}; }
-      const steal=(G.short&&folded2me&&(pn==='CO'||pn==='BTN'||pn==='SB')&&st>=base-0.07&&r<0.7);
+      const steal=((G.short||P.steal>0)&&folded2me&&(pn==='CO'||pn==='BTN'||pn==='SB')&&st>=base-0.07-P.steal&&r<0.7);
       if(st>=base||steal) return (canRaise&&r<0.88)?{type:'raise',to:clampTo(bb*(2.2+rand(9)/10))}:{type:'call'};
       if(pn==='SB'&&st>=base-0.05&&r<0.5) return {type:'call'};
       return {type:'fold'};
     }
     if(rr<=5){
-      const value3=st>=0.74-loose*0.05, light3=st>=0.42&&st<0.62&&late&&r<0.14*agg*(G.deep?0.5:G.short?1.6:1);
+      const value3=st>=0.74-loose*0.05, light3=st>=0.42&&st<0.62&&late&&r<0.14*agg*P.b3*(G.deep?0.5:G.short?1.6:1);
       if(canRaise&&((value3&&r<0.85)||light3)) return {type:'raise',to:clampTo(cur*((pn==='BTN'||pn==='CO')?3:3.5))};
       const need3=base+0.09-((pn==='BB'&&need<=3*bb)?0.05:0)-(G.short?0.03:0);
       return (st>=need3||r<0.015)?{type:'call'}:{type:'fold'};
@@ -888,10 +910,10 @@ function botDecide(s){
     if(eff<=pushEff){ return (canRaise&&eqB>=0.6)?{type:'raise',to:maxTo}:{type:'check'}; }
     const vthr=oppN===1?0.62:oppN===2?0.55:0.5;
     let pBet=0,size=0.5;
-    if(eqB>=vthr){ pBet=ip?0.82:0.7; size=eqB>0.85?0.8:(eqB>0.72?0.66:0.5); if(eqB>0.9&&board.length===3&&G.deep&&oppN===1&&r2<0.25) pBet=0; }
-    else if(pfr&&board.length===3&&oppN<=2){ pBet=G.short?0.62:(G.deep?0.42:0.52); size=0.4; }
-    else if(draw&&oppN<=2){ pBet=(G.short?0.5:0.35)*agg; size=0.55; }
-    else if(last&&oppN===1&&eqB<0.2){ pBet=0.1*agg*(G.short?1.5:1); size=0.6; }
+    if(eqB>=vthr){ pBet=(ip?0.82:0.7)*Math.min(1.15,P.val); size=eqB>0.85?0.8:(eqB>0.72?0.66:0.5); if(eqB>0.9&&board.length===3&&((G.deep&&r2<0.25)||r2<P.trap)&&oppN===1) pBet=0; }
+    else if(pfr&&board.length===3&&oppN<=2){ pBet=(G.short?0.62:(G.deep?0.42:0.52))*P.cb; size=0.4; }
+    else if(draw&&oppN<=2){ pBet=(G.short?0.5:0.35)*agg*P.bluff; size=0.55; }
+    else if(last&&oppN===1&&eqB<0.2){ pBet=0.1*agg*P.bluff*(G.short?1.5:1); size=0.6; }
     return (canRaise&&r<pBet)?{type:'raise',to:sizeTo(size)}:{type:'check'};
   }
   const f=need/Math.max(1,pot-need);
@@ -900,11 +922,11 @@ function botDecide(s){
     if(canRaise&&eq>=0.7&&r<0.8) return {type:'raise',to:maxTo};
     return eq>=odds+0.04?{type:'call'}:{type:'fold'};
   }
-  let req=odds+0.04+(last?0.02:-0.03);
+  let req=odds+0.04+(last?0.02:-0.03)-P.cs+mood*0.5;
   if(need>=s.chips*0.5) req=Math.max(req,G.deep?0.62:0.55);
   if(need>=s.chips) req=odds+0.02;
   if(canRaise&&need<s.chips*0.3&&eq>=0.8&&r<0.55*agg) return {type:'raise',to:sizeTo(0.75)};
-  if(canRaise&&need<s.chips*0.3&&draw&&oppN===1&&r<0.1*agg*(G.short?1.6:1)) return {type:'raise',to:sizeTo(0.7)};
+  if(canRaise&&need<s.chips*0.3&&draw&&oppN===1&&r<0.1*agg*P.bluff*(G.short?1.6:1)) return {type:'raise',to:sizeTo(0.7)};
   return (eq>=req||r<0.02)?{type:'call'}:{type:'fold'};
 }
 const PRE_THR=0.48;
@@ -936,14 +958,14 @@ function scheduleBot(c){
 function hostAddBots(n){ enqueue(async()=>{
   if(!hostActive||T.phase!=='lobby') return;
   const room=CAP-Object.keys(playersMap).length-T.bots.length; n=Math.min(n,room);
-  for(let i=0;i<n;i++){ const k=T.bots.length; T.bots.push({id:'cpu_'+(k+1),name:'CPU '+BOT_NAMES[k%BOT_NAMES.length],agg:[1,0.8,1.25,0.9,1.1,0.7][k%6]}); }
+  for(let i=0;i<n;i++){ const k=T.bots.length; T.bots.push(mkBot(k)); }
   tDirty=true; await persistAll();
 }); }
 function hostSetBots(n){ enqueue(async()=>{
   if(!hostActive||T.phase!=='lobby') return;
   n=Math.max(0,Math.min(n,CAP-Object.keys(playersMap).length));
   if(n<T.bots.length) T.bots=T.bots.slice(0,n);
-  for(let k=T.bots.length;k<n;k++) T.bots.push({id:'cpu_'+(k+1),name:'CPU '+BOT_NAMES[k%BOT_NAMES.length],agg:[1,0.8,1.25,0.9,1.1,0.7][k%6]});
+  for(let k=T.bots.length;k<n;k++) T.bots.push(mkBot(k));
   tDirty=true; await persistAll();
 }); }
 function hostSetPw(pw,callerId){ enqueue(async()=>{
@@ -1021,7 +1043,7 @@ function hostStart(){ enqueue(async()=>{
   if(!hostActive||T.phase!=='lobby') return;
   const ids=Object.keys(playersMap).sort((a,b)=>(playersMap[a].t||0)-(playersMap[b].t||0)).slice(0,Math.max(0,CAP-T.bots.length));
   if(ids.length+T.bots.length<2) return;
-  core_startTournament(ids.map(id=>({id,name:playersMap[id].name})).concat(T.bots.map(b=>({id:b.id,name:b.name,bot:true,agg:b.agg}))));
+  core_startTournament(ids.map(id=>({id,name:playersMap[id].name})).concat(T.bots.map(b=>({id:b.id,name:b.name,bot:true,agg:b.agg,pi:b.pi||0}))));
   await persistAll();
 }); }
 function hostSettings(start,levelMin,clockSec,anteMode){ enqueue(async()=>{
@@ -1596,7 +1618,7 @@ if(window.__POKER_TEST__) window.__POKER_TEST__({
   get T(){return T;}, set T(v){T=v;}, get TB(){return TB;}, get S(){return S;},
   newTourney,core_startTournament,core_action,core_nextHand,core_timeout,core_botAct,nextLevel,activeCount,openCtxs,use,unuse,
   setPlayersMap:v=>{playersMap=v;}, setLoaded:v=>{playersLoaded=v;}, bestOf,evalFive,handName,blindsAt,levelLenMs,
-  setT:v=>{T=v;}, setBot:f=>{botDecide=f;}, get botDecide(){return botDecide;}, mcEq,fast7,psThr,preflopStrength,hasDraw
+  setT:v=>{T=v;}, PERS, setBot:f=>{botDecide=f;}, get botDecide(){return botDecide;}, mcEq,fast7,psThr,preflopStrength,hasDraw
 });
 try{ window.__HOSTCMD={hostStart,hostSettings,hostPause,hostLevelUp,hostReset,hostSetBots,hostSetPw,hostClearBots,hostAddBots}; }catch(e){}
 if(window.__REMOTE__&&window.__REMOTE__.admin){
