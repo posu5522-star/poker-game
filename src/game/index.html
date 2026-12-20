@@ -49,8 +49,8 @@ button,input,select{font:inherit;color:inherit}
 @media (min-width:700px){.table{aspect-ratio:16/10;max-height:none}}
 .felt{position:absolute;inset:9% 7%;border-radius:50%;background:radial-gradient(ellipse at 50% 40%,#17594f 0%,var(--felt) 55%,var(--felt-deep) 100%);border:10px solid #1a2623;box-shadow:0 0 0 1px rgba(229,177,76,.4),0 14px 40px rgba(0,0,0,.5),inset 0 0 40px rgba(0,0,0,.35)}
 .center{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:grid;justify-items:center;gap:8px;width:70%;text-align:center;z-index:1}
-.board{display:flex;gap:4px;font-size:15px}
-@media (min-width:700px){.board{font-size:19px}}
+.board{display:flex;gap:5px;font-size:20px}
+@media (min-width:700px){.board{font-size:25px}}
 .pot{display:inline-flex;align-items:baseline;gap:6px;padding:1px 12px;border-radius:99px;background:var(--panel);border:1px solid var(--line)}
 .pot .lbl{font-size:11px;color:var(--mute)}
 .pot b{font-family:var(--f-num);font-size:20px;color:var(--gold);font-weight:600;font-variant-numeric:tabular-nums}
@@ -105,7 +105,7 @@ button,input,select{font:inherit;color:inherit}
 .roster span.cpu{color:var(--mute)}
 .roster span.me{border-color:rgba(229,177,76,.6);color:var(--gold)}
 .me{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
-.hole{display:flex;gap:6px;font-size:22px}
+.hole{display:flex;gap:7px;font-size:29px}
 .hole.dim{opacity:.4}
 .me .info{display:grid;gap:2px;min-width:0}
 .me .big{font-family:var(--f-num);font-weight:600;font-size:26px;color:var(--gold);line-height:1;font-variant-numeric:tabular-nums}
@@ -159,7 +159,7 @@ footer{padding:14px 0 20px;color:var(--mute);font-size:11px}
   .felt{inset:8% 3%;border-width:7px}
   .seat{width:78px}
   .center{width:82%;gap:6px}
-  .board{font-size:min(10.5px,2.9vw);gap:3px}
+  .board{font-size:min(14.5px,4vw);gap:3px}
   .pot b{font-size:20px}.pot .lbl{font-size:11px}
   .result{font-size:14px;gap:0}
   .result .hn{font-size:15px}
@@ -228,7 +228,7 @@ footer{padding:14px 0 20px;color:var(--mute);font-size:11px}
   html.play #tablewrap{flex:1 1 auto;min-height:0;margin-top:6px;display:flex;flex-direction:column}
   html.play .table{flex:1;min-height:0;aspect-ratio:auto}
   html.play .panel.me{padding:6px 10px;gap:10px;flex-wrap:nowrap}
-  html.play .hole{font-size:12px;gap:5px}
+  html.play .hole{font-size:16.5px;gap:5px}
   html.play .me .big{font-size:22px}
   html.play .me .hl{font-size:13px}
   html.play .me .hl.made{font-size:22px;font-weight:700;line-height:1.15}
@@ -1451,7 +1451,8 @@ function renderTable(){
   state.seats.forEach((s,i)=>{
     const k=(i-mi+n)%n, ang=(90+k*360/n)*Math.PI/180;
     const rx=phone?42:41, ry=phone?38:43;
-    const x=50+rx*Math.cos(ang), y=50+ry*Math.sin(ang);
+    const x=50+rx*Math.cos(ang); let y=50+ry*Math.sin(ang);
+    if(phone&&Math.abs(Math.cos(ang))>0.5) y=50+(y-50)*1.22; // 横の席を上下に離して、真ん中の大きなカードのスペースを空ける
     if(s.out){ const bk=state.id+':'+s.id+':'+state.handNo; if(!bustSeen[bk]) bustSeen[bk]=Date.now(); const rem=2000-(Date.now()-bustSeen[bk]); if(rem<=0) return; bustRem=Math.max(bustRem,rem); }
     const isMe=s.id===me.id, turn=state.toAct===s.id;
     const dim=(betting&&(!s.inHand||s.folded))||s.leaving;
