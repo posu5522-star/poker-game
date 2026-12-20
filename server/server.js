@@ -107,9 +107,10 @@ process.on('unhandledRejection',e=>console.error('unhandled',e&&e.stack||e));
 
 /* ---------- HTTP ---------- */
 const shim=fs.readFileSync(path.join(__dirname,'..','client','shim.js'),'utf8');
-function pageHtml(){
+const localShim=fs.readFileSync(path.join(__dirname,'..','client','local.js'),'utf8');
+function pageHtml(solo){
   const page=fs.readFileSync(PAGE,'utf8');
-  return '<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0b3b33"><meta name="description" content="スマホで遊べるテキサスホールデム・トーナメント（最大36人）"><meta property="og:title" content="テキサスホールデム・トーナメント"><meta property="og:description" content="URLを開くだけ。スマホで遊べる最大36人のポーカー大会"><meta property="og:type" content="website"><link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/icon.svg"><link rel="manifest" href="/manifest.webmanifest"><style>:root{color-scheme:light;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)}body{margin:0;font:14px system-ui,sans-serif}img{max-width:100%}[hidden]{display:none!important}</style></head><body><script>'+shim+'</script>'+page+'</body></html>';
+  return '<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0b3b33"><meta name="description" content="スマホで遊べるテキサスホールデム・トーナメント（最大36人）"><meta property="og:title" content="テキサスホールデム・トーナメント"><meta property="og:description" content="URLを開くだけ。スマホで遊べる最大36人のポーカー大会"><meta property="og:type" content="website"><link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/icon.svg"><link rel="manifest" href="/manifest.webmanifest"><style>:root{color-scheme:light;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)}body{margin:0;font:14px system-ui,sans-serif}img{max-width:100%}[hidden]{display:none!important}</style></head><body><script>'+(solo?localShim:shim)+'</script>'+page+'</body></html>';
 }
 const MAX_CLIENTS=+process.env.MAX_CLIENTS||400, MAX_PER_IP=+process.env.MAX_PER_IP||60, MAX_PLAYER_DOCS=150;
 function ipOf(req){ const xf=String(req.headers['x-forwarded-for']||'').split(',').map(x=>x.trim()).filter(Boolean); return xf.length?xf[xf.length-1]:(req.socket&&req.socket.remoteAddress)||'?'; }
@@ -148,6 +149,9 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='GET'&&url.pathname==='/status'){ res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'}); const t=store.get('game/tourney')||{}; return res.end(JSON.stringify({ok:true,clients:clients.size,phase:t.phase||'none',sentKB:Math.round(bytesOut/1024)})); }
     if(req.method==='GET'&&(url.pathname==='/'||url.pathname==='/index.html')){
       res.writeHead(200,{'content-type':'text/html; charset=utf-8','cache-control':'no-store'}); return res.end(pageHtml());
+    }
+    if(req.method==='GET'&&(url.pathname==='/solo'||url.pathname==='/solo/')){
+      res.writeHead(200,{'content-type':'text/html; charset=utf-8','cache-control':'no-store'}); return res.end(pageHtml(true));
     }
     if(req.method==='GET'&&url.pathname==='/healthz'){ res.writeHead(200); return res.end('ok'); }
     if(req.method==='GET'&&url.pathname==='/events'){
